@@ -1,76 +1,111 @@
 import json
-import subprocess
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-TLDR_DIR = BASE_DIR / 'data' / 'raw' / 'tldr'
+
+INPUT_FILE = BASE_DIR / 'data' / 'raw' / 'recipes' / 'unitools-recipes-v1.json'
 OUTPUT_FILE = BASE_DIR / 'corpus.json'
+SOURCE_COMMIT = '2f554073f7e730b18d707fe1164d18308f6ec16c'
+SOURCE_URL = (
+    'https://github.com/farcrak/unitools-recipes/blob/'
+    f'{SOURCE_COMMIT}/unitools-recipes-v1.json'
+)
+UNITS = {
+    'g': 'г',
+    'kg': 'кг',
+    'ml': 'мл',
+    'l': 'л',
+    'piece': 'шт.',
+    'tsp': 'ч. л.',
+    'tbsp': 'ст. л.'
+}
 
-COMMANDS = ['ls', 'find', 'grep', 'cp', 'chmod']
+SELECTED = [
+    'spaghetti-carbonara',
+    'risotto-alla-milanese',
+    'ratatouille',
+    'pad-thai',
+    'bucatini-all-amatriciana'
+]
 
-def find_page(command: str) -> Path:
-    for folder in ['linux', 'common']:
-        path = TLDR_DIR / 'pages' / folder / f'{command}.md'
+def recipe_to_text(recipe: dict) -> str:
+    name = recipe['name']['ru']
+    summary = recipe['summary']['ru']
+    servings = recipe['baseServings']
+    prep = recipe['prepMinutes']
+    cook = recipe['cookMinutes']
 
-        if path.is_file():
-            return path
-    raise FileNotFoundError(
-        f'Документация для {command} не найдена')
+    lines = [
+        f'Название: {name}',
+        summary,
+        f'Количество порций: {servings}',
+        f'Подготовка: {prep} мин.',
+        f'Приготовление: {cook} мин.',
+        f'Общее время: {prep + cook} мин.',
+        'Ингредиенты:'
+    ]
 
-def get_source_commit() -> str:
-    result = subprocess.run(
-        ['git', 'rev-parse', 'HEAD'],
-        cwd=TLDR_DIR,
-        capture_output=True,
-        text=True,
-        check=True
-    )
+    for ingredient in recipe['ingredients']:
+        ingredient_name = ingredient['name']['ru']
+        quantity = ingredient['quantity']
+        unit = ingredient['unit']
 
-def build_corpus() -> list[dict[str,str]]:
-    commit = get_source_commit
+        if unit == 'toTaste':
+            amount = 'по вкусу'
+        elif quantity is None:
+            amount = f'Количество не указано ({UNITS.get(unit, unit)})'
+        else:
+            amount = f'{quantity} {UNITS.get(unit, unit)}'
+
+        line = f'- {ingredient_name}: {amount}'
+        note = ingredient['note']
+        if note is not None:
+            line += f' ({note["ru"]})'
+
+        lines.append(line)
+    lines.append('Приготовление:')
+    for i, step in enumerate(recipe['steps'], start=1):
+        instruction = step['text']['ru']
+        minutes = step['minutes']
+
+        lines.append(f'{i}. {instruction} ({minutes} мин.)')
+    return '\n'.join(lines)
+
+def build_corpus() -> list[dict[str, str]]:
+    if not INPUT_FILE.is_file():
+        raise FileNotFoundError(f'Файл не найден: {INPUT_FILE}')
+    with open(INPUT_FILE, 'r', encoding='utf-8') as file:
+        data = json.load(file)
+
     records = []
 
-    for i, command in enumerate(COMMANDS, start=1):
-        path = find_page(command)
-        text = path.read_text(encoding='utf-8')
-
-        if not text.strip():
-            raise ValueError(f'Пустой файл {path}')
-
-        relative_path = path.relative_to(TLDR_DIR).as_posix()
-
-        url = (
-            'https://github.com/tldr-pages/tldr/blob/'
-            f'{commit}/{relative_path}'
-        )
-
+    for recipe in data['recipes']:
+        slug = recipe['slug']
+        if slug not in SELECTED:
+            continue
         record = {
-            'id': f'F{i:02d}',
-            'text': text,
-            'source': f'TLDR Pages, {command}: {url}'
+            'id': f'F{len(records) + 1:02d}',
+            'text': recipe_to_text(recipe),
+            'source': f'UniTools World Recipes, slug={slug}: {SOURCE_URL}'
         }
-
         records.append(record)
+
+    if len(records) != len(SELECTED):
+        raise ValueError('Не все выбранные рецепты найдены')
 
     return records
 
-def main():
+def main() -> None:
+    if SOURCE_COMMIT != '2f554073f7e730b18d707fe1164d18308f6ec16c':
+        raise ValueError('Укажи SHA исходного датасета')
+
     records = build_corpus()
+    with open(OUTPUT_FILE, 'w', encoding='utf-8') as file:
+        json.dump(records, file, ensure_ascii=False, indent=2)
 
-    with OUTPUT_FILE.open('w', encoding='utf-8',) as file:
-        json.dump(
-            records,
-            file,
-            ensure_ascii=False,
-            indent=2
-        )
-        
-    print(f'Создан корпус: {OUTPUT_FILE}')
-    print(f'Количество фрагментов: {len(records)}')
-
-    for record in records:
-        print(record['id'], record['source'])
-
+    print(f'Создано фрагментов: {len(records)}')
+    print(f'Корпус сохранён: {OUTPUT_FILE}')
 
 if __name__ == '__main__':
     main()
+
