@@ -25,7 +25,9 @@ SELECTED = [
     'risotto-alla-milanese',
     'ratatouille',
     'pad-thai',
-    'bucatini-all-amatriciana'
+    'bucatini-all-amatriciana',
+    'sate-ayam',
+    'sardinhas-assadas'
 ]
 
 def recipe_to_text(recipe: dict) -> str:
